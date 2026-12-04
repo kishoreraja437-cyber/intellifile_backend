@@ -20,6 +20,7 @@ if ($_SERVER["REQUEST_METHOD"] !== "POST") {
 }
 
 require_once __DIR__ . "/../config/db.php";
+require_once __DIR__ . "/../config/auth_helper.php";
 
 $data = json_decode(file_get_contents("php://input"), true);
 
@@ -38,6 +39,12 @@ $currentPassword = $data["current_password"] ?? "";
 $newPassword = $data["new_password"] ?? "";
 $confirmPassword = $data["confirm_password"] ?? "";
 
+if ($currentPassword === "") {
+    // Authenticated web session flow: identify account from verified session/token
+    $authUserId = requireAuth($conn);
+    $userId = $authUserId;
+}
+
 if ($email === "" && $userId <= 0) {
     http_response_code(400);
     echo json_encode([
@@ -47,11 +54,11 @@ if ($email === "" && $userId <= 0) {
     exit;
 }
 
-if ($currentPassword === "" || $newPassword === "" || $confirmPassword === "") {
+if ($newPassword === "" || $confirmPassword === "") {
     http_response_code(400);
     echo json_encode([
         "success" => false,
-        "message" => "Current password, new password and confirmation password are all required."
+        "message" => "New password and confirmation password are required."
     ]);
     exit;
 }
@@ -74,7 +81,7 @@ if ($newPassword !== $confirmPassword) {
     exit;
 }
 
-if ($newPassword === $currentPassword) {
+if ($currentPassword !== "" && $newPassword === $currentPassword) {
     http_response_code(400);
     echo json_encode([
         "success" => false,
@@ -107,17 +114,19 @@ try {
         exit;
     }
 
-    // Verify current password
-    $isMatch = password_verify($currentPassword, $user["password"]) || ($currentPassword === $user["password"]);
+    if ($currentPassword !== "") {
+        // Verify current password when provided (e.g. Android app)
+        $isMatch = password_verify($currentPassword, $user["password"]) || ($currentPassword === $user["password"]);
 
-    if (!$isMatch) {
-        http_response_code(401);
-        echo json_encode([
-            "success" => false,
-            "message" => "Current password is incorrect."
-        ]);
-        $conn->close();
-        exit;
+        if (!$isMatch) {
+            http_response_code(401);
+            echo json_encode([
+                "success" => false,
+                "message" => "Current password is incorrect."
+            ]);
+            $conn->close();
+            exit;
+        }
     }
 
     $targetUserId = (int) $user["id"];
