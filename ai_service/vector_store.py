@@ -264,9 +264,11 @@ class VectorStore:
             # Hybrid Lexical BM25 + Exact Phrase + Query Expansion Boost
             if query_text:
                 q_clean = query_text.lower().replace("_", " ").replace("-", " ").strip()
-                q_tokens = set(re.findall(r'[a-zA-Z0-9]{2,}', q_clean))
+                q_tokens_ordered = re.findall(r'[a-zA-Z0-9]{2,}', q_clean)
                 stop_words = {"what", "when", "where", "which", "about", "show", "tell", "does", "have", "this", "that", "file", "document", "who", "how", "with", "are", "the", "find", "search", "give", "can", "for", "from", "into"}
-                key_q_tokens = [w for w in q_tokens if w not in stop_words]
+                key_q_tokens = [w for w in q_tokens_ordered if w not in stop_words]
+                if not key_q_tokens:
+                    key_q_tokens = q_tokens_ordered
                 # Simple morphological stem expansion
                 expanded_tokens = set(key_q_tokens)
                 for w in key_q_tokens:
@@ -279,12 +281,13 @@ class VectorStore:
 
                 # Identify exact alphanumeric/numeric tokens (IDs, dates, amounts, percentages)
                 exact_id_tokens = [w for w in key_q_tokens if any(ch.isdigit() for ch in w) or len(w) >= 7]
-                # Build 2-word and 3-word n-grams from key tokens for phrase matching
+                # Build 2-word and 3-word n-grams in original query order for phrase matching
                 ngrams = []
                 for n in (3, 2):
                     for i in range(len(key_q_tokens) - n + 1):
                         ngrams.append(" ".join(key_q_tokens[i:i + n]))
 
+                num_key_tokens = max(1, len(set(key_q_tokens)))
                 for idx, meta in enumerate(chunk_metas):
                     lower_text = meta["text"].lower()
                     title_tokens = set(re.findall(r'[a-zA-Z0-9]{2,}', meta["title"].lower().replace("_", " ")))
@@ -293,12 +296,13 @@ class VectorStore:
                     title_overlap = sum(1 for t in expanded_tokens if t in title_tokens)
                     heading_overlap = sum(1 for t in expanded_tokens if t in heading_tokens)
                     content_overlap = sum(1 for t in expanded_tokens if t in text_tokens)
-                    id_boost = sum(0.45 for t in exact_id_tokens if t in lower_text)
-                    ngram_boost = 0.25 if any(ng in lower_text for ng in ngrams) else 0.0
-                    phrase_boost = 0.25 if (len(q_clean) >= 6 and q_clean in lower_text) else 0.0
-                    lexical_boost = (title_overlap * 0.15) + (heading_overlap * 0.12) + (content_overlap * 0.08) + id_boost + ngram_boost + phrase_boost
+                    coverage_ratio = min(1.0, content_overlap / num_key_tokens)
+                    id_boost = sum(0.50 for t in exact_id_tokens if t in lower_text)
+                    ngram_boost = 0.40 if any(ng in lower_text for ng in ngrams) else 0.0
+                    phrase_boost = 0.60 if (len(q_clean) >= 4 and q_clean in lower_text) else 0.0
+                    lexical_boost = (title_overlap * 0.15) + (heading_overlap * 0.12) + (content_overlap * 0.08) + (coverage_ratio * 0.20) + id_boost + ngram_boost + phrase_boost
                     # Prevent unrelated documents with 0 keyword hits and weak cosine similarity from mismatching
-                    if lexical_boost == 0.0 and similarities[idx] < 0.22:
+                    if lexical_boost == 0.0 and similarities[idx] < 0.30:
                         similarities[idx] = 0.0
                     else:
                         similarities[idx] += lexical_boost
@@ -311,7 +315,7 @@ class VectorStore:
                 score = float(similarities[idx])
                 if score < min_similarity:
                     break
-                if results and results[0]["similarity"] >= 0.40 and score < max(0.35, results[0]["similarity"] * 0.55):
+                if results and score < max(0.28, results[0]["similarity"] * 0.65):
                     break
                 meta = chunk_metas[idx].copy()
                 meta["similarity"] = round(score, 4)

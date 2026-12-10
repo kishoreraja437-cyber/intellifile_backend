@@ -371,6 +371,8 @@ class AIRequestHandler(BaseHTTPRequestHandler):
             history = body.get("conversation_history", [])
             filter_docs = body.get("filter_doc_ids", None)
             app_stats = body.get("app_stats", {})
+            if not isinstance(app_stats, dict):
+                app_stats = {}
             res = hybrid_assistant.process_query(
                 user_id=user_id,
                 query=query,

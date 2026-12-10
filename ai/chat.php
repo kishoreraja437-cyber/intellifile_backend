@@ -1034,33 +1034,24 @@ try {
 
 
                 $filesResult[] = [
-
                     "id" => $docId,
-
                     "title" => $s["title"] ?? ($matchedMeta["title"] ?? "Document"),
-
                     "format" => $s["format"] ?? ($matchedMeta["format"] ?? "PDF"),
-
                     "size" => $matchedMeta["file_size"] ?? "1.0 MB",
-
                     "page" => $s["page"] ?? 1,
-
+                    "paragraph_num" => $s["paragraph_num"] ?? null,
+                    "line_start" => $s["line_start"] ?? null,
+                    "line_end" => $s["line_end"] ?? null,
+                    "section_heading" => $s["section_heading"] ?? null,
+                    "sheet_name" => $s["sheet_name"] ?? null,
                     "dateText" => !empty($dateOrPage) ? $dateOrPage : "Recent",
-
                     "similarity" => $s["similarity"] ?? 0.0,
-
                     "snippet" => $s["snippet"] ?? "",
-
                     "priority" => $matchedMeta["priority"] ?? null,
-
                     "category" => $matchedMeta["category"] ?? "General",
-
                     "file_url" => !empty($matchedMeta["file_path"]) ? ($baseUrl . $matchedMeta["file_path"]) : null,
-
                     "file_path" => $matchedMeta["file_path"] ?? null,
-
                     "source" => "IntelliSpace"
-
                 ];
 
             }

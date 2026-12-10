@@ -283,8 +283,14 @@ class SLMEngine:
             source_tag = f"*(Source: {best_match[2]}, Page {best_match[3]})*"
             return f"\"{body}\"\n\n{source_tag}"
 
-        # If no sentences in the retrieved chunks matched the user's specific key terms:
-        # Prevent hallucination!
+        # Fallback to top retrieved chunk excerpt when key_terms matched title/semantics
+        top_chunk = context_chunks[0]
+        top_text = top_chunk.get("text", "").strip()
+        if top_text:
+            excerpt = top_text[:240].rstrip()
+            source_tag = f"*(Source: {top_chunk.get('title', 'Document')}, Page {top_chunk.get('page', 1)})*"
+            return f"\"{excerpt}\"\n\n{source_tag}"
+
         return (
             f"I searched your uploaded documents, but could not find information regarding '{query}' in your files. "
             "The retrieved documents do not contain the answer to this question."
