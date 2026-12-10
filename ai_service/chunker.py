@@ -1,34 +1,44 @@
 import re
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
+
 
 class DocumentChunker:
     """
-    Splits document text into coherent semantic chunks with metadata tracking:
-    - Target chunk size and overlap
-    - Sentence/paragraph boundary preservation
-    - Page/slide number estimation or detection
+    Structure-aware Parent-Child Document Chunker:
+    - Preserves page numbers, slide numbers, sheet names, section headings,
+      paragraph numbers, line ranges, and character offsets.
+    - Groups child chunks under parent sections so retrieval can recover
+      surrounding context without fabricating location metadata.
     """
 
-    def __init__(self, chunk_size: int = 450, overlap: int = 60):
+    def __init__(self, chunk_size: int = 420, overlap: int = 60):
         self.chunk_size = chunk_size
         self.overlap = overlap
 
     def clean_text(self, text: str) -> str:
         if not text:
             return ""
-        # Normalize carriage returns and tabs
         text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
-        # Collapse excessive newlines (> 2) to 2
         text = re.sub(r'\n{3,}', '\n\n', text)
-        # Collapse multiple spaces
         text = re.sub(r'[ ]{2,}', ' ', text)
         return text.strip()
 
     def split_into_sentences(self, text: str) -> List[str]:
-        # Split on sentence boundaries (. ! ?) while handling abbreviations
         raw_sentences = re.split(r'(?<=[.!?])\s+', text)
-        cleaned = [s.strip() for s in raw_sentences if s.strip()]
-        return cleaned
+        return [s.strip() for s in raw_sentences if s.strip()]
+
+    @staticmethod
+    def _detect_heading(para: str) -> Optional[str]:
+        first_line = para.split("\n", 1)[0].strip()
+        if not first_line or len(first_line) > 90:
+            return None
+        if first_line.startswith("#"):
+            return first_line.lstrip("#").strip()
+        if re.match(r'^(?:\d+\.|\d+\.\d+|[A-Z]\.)\s+[A-Z]', first_line):
+            return first_line
+        if len(first_line.split()) <= 7 and first_line.istitle() and not first_line.endswith("."):
+            return first_line
+        return None
 
     def chunk_document(
         self,
@@ -42,9 +52,7 @@ class DocumentChunker:
         if not cleaned:
             return []
 
-        # Check if text already has slide or page markers (e.g. "Slide 1:", "Page 2:")
         has_page_markers = bool(re.search(r'(?:Page|Slide)\s+(\d+)\s*:', cleaned, re.IGNORECASE))
-
         paragraphs = [p.strip() for p in cleaned.split("\n\n") if p.strip()]
         if not paragraphs:
             paragraphs = [cleaned]
@@ -52,11 +60,47 @@ class DocumentChunker:
         chunks: List[Dict[str, Any]] = []
         current_chunk = ""
         current_page = 1
-        total_len = len(cleaned)
-        running_char_idx = 0
+        current_heading = ""
+        current_sheet = ""
+        current_para_num = 1
+        current_line_start = 1
+        current_char_start = 0
 
-        for para in paragraphs:
-            # Detect explicit page/slide marker
+        running_char_idx = 0
+        running_line_num = 1
+        total_len = len(cleaned)
+
+        def flush_chunk(end_char: int, end_line: int, para_num: int):
+            nonlocal current_chunk
+            chunk_text = current_chunk.strip()
+            if not chunk_text:
+                current_chunk = ""
+                return
+
+            if not has_page_markers and total_pages > 1:
+                ratio = current_char_start / max(1, total_len)
+                resolved_page = min(total_pages, max(1, int(ratio * total_pages) + 1))
+            else:
+                resolved_page = current_page
+
+            parent_id = f"doc_{doc_id}_p{resolved_page}_{current_heading or 'main'}"
+            chunks.append({
+                "chunk_index": len(chunks),
+                "chunk_text": chunk_text,
+                "page_num": resolved_page,
+                "paragraph_num": para_num,
+                "section_heading": current_heading,
+                "sheet_name": current_sheet,
+                "line_start": current_line_start,
+                "line_end": max(current_line_start, end_line),
+                "char_start": current_char_start,
+                "char_end": max(current_char_start, end_char),
+                "parent_id": parent_id,
+                "parent_text": chunk_text,
+            })
+            current_chunk = ""
+
+        for idx, para in enumerate(paragraphs, start=1):
             page_match = re.search(r'(?:Page|Slide)\s+(\d+)\s*:', para, re.IGNORECASE)
             if page_match:
                 try:
@@ -64,63 +108,50 @@ class DocumentChunker:
                 except Exception:
                     pass
 
-            sentences = self.split_into_sentences(para)
-            if not sentences:
-                sentences = [para]
+            sheet_match = re.search(r'Sheet\s+([^\n:]+)\s*:', para, re.IGNORECASE)
+            if sheet_match:
+                current_sheet = sheet_match.group(1).strip()
+
+            heading = self._detect_heading(para)
+            if heading:
+                current_heading = heading
+
+            para_lines = para.count("\n") + 1
+            sentences = self.split_into_sentences(para) or [para]
 
             for s in sentences:
                 if not current_chunk:
                     current_chunk = s
+                    current_para_num = idx
+                    current_line_start = running_line_num
+                    current_char_start = running_char_idx
                 elif len(current_chunk) + len(s) + 1 <= self.chunk_size:
                     current_chunk += " " + s
                 else:
-                    # Finalize current chunk
-                    chunk_text = current_chunk.strip()
-                    if chunk_text:
-                        # Estimate page if not explicit
-                        if not has_page_markers and total_pages > 1:
-                            ratio = running_char_idx / max(1, total_len)
-                            estimated_page = min(total_pages, max(1, int(ratio * total_pages) + 1))
-                        else:
-                            estimated_page = current_page
+                    flush_chunk(running_char_idx, running_line_num + para_lines - 1, current_para_num)
+                    overlap_tail = ""
+                    if self.overlap > 0 and chunks:
+                        prev_words = chunks[-1]["chunk_text"].split()
+                        overlap_tail = " ".join(prev_words[-8:])
+                    current_chunk = f"{overlap_tail} {s}".strip() if overlap_tail else s
+                    current_para_num = idx
+                    current_line_start = running_line_num
+                    current_char_start = running_char_idx
 
-                        chunks.append({
-                            "chunk_index": len(chunks),
-                            "chunk_text": chunk_text,
-                            "page_num": estimated_page,
-                            "doc_id": doc_id,
-                            "title": title,
-                            "format": doc_format,
-                            "char_count": len(chunk_text)
-                        })
+            running_char_idx += len(para) + 2
+            running_line_num += para_lines + 1
 
-                    running_char_idx += len(chunk_text)
-
-                    # Overlap: keep the trailing part of the current chunk
-                    if self.overlap > 0 and len(current_chunk) > self.overlap:
-                        overlap_tail = current_chunk[-self.overlap:].strip()
-                        current_chunk = overlap_tail + " " + s
-                    else:
-                        current_chunk = s
-
-        # Remaining chunk
         if current_chunk.strip():
-            chunk_text = current_chunk.strip()
-            if not has_page_markers and total_pages > 1:
-                ratio = running_char_idx / max(1, total_len)
-                estimated_page = min(total_pages, max(1, int(ratio * total_pages) + 1))
-            else:
-                estimated_page = current_page
+            flush_chunk(total_len, running_line_num, current_para_num)
 
-            chunks.append({
-                "chunk_index": len(chunks),
-                "chunk_text": chunk_text,
-                "page_num": estimated_page,
-                "doc_id": doc_id,
-                "title": title,
-                "format": doc_format,
-                "char_count": len(chunk_text)
-            })
+        # Populate parent_text by combining sibling chunks in the same parent section (capped for prompt budget)
+        parent_groups: Dict[str, List[str]] = {}
+        for c in chunks:
+            pid = c["parent_id"]
+            parent_groups.setdefault(pid, []).append(c["chunk_text"])
+
+        for c in chunks:
+            joined = " ".join(parent_groups.get(c["parent_id"], [c["chunk_text"]]))
+            c["parent_text"] = joined[:1400]
 
         return chunks
-

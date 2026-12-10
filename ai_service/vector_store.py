@@ -54,6 +54,24 @@ class VectorStore:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_doc ON document_chunks(doc_id);")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_chunks_user_doc ON document_chunks(user_id, doc_id);")
 
+            # Safe schema migration for rich source-location & parent-child metadata
+            cursor.execute("PRAGMA table_info(document_chunks)")
+            existing_cols = {row[1] for row in cursor.fetchall()}
+            migrations = [
+                ("paragraph_num", "INTEGER NOT NULL DEFAULT 1"),
+                ("section_heading", "TEXT NOT NULL DEFAULT ''"),
+                ("sheet_name", "TEXT NOT NULL DEFAULT ''"),
+                ("line_start", "INTEGER NOT NULL DEFAULT 1"),
+                ("line_end", "INTEGER NOT NULL DEFAULT 1"),
+                ("char_start", "INTEGER NOT NULL DEFAULT 0"),
+                ("char_end", "INTEGER NOT NULL DEFAULT 0"),
+                ("parent_id", "TEXT NOT NULL DEFAULT ''"),
+                ("parent_text", "TEXT NOT NULL DEFAULT ''"),
+            ]
+            for col_name, col_def in migrations:
+                if col_name not in existing_cols:
+                    cursor.execute(f"ALTER TABLE document_chunks ADD COLUMN {col_name} {col_def};")
+
             # 2. Document index registry (for instant deduplication)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS indexed_documents (
@@ -131,14 +149,26 @@ class VectorStore:
                     chunk.get("chunk_index", i),
                     chunk.get("chunk_text", ""),
                     vec_blob,
-                    content_hash
+                    content_hash,
+                    chunk.get("paragraph_num", 1),
+                    chunk.get("section_heading", ""),
+                    chunk.get("sheet_name", ""),
+                    chunk.get("line_start", 1),
+                    chunk.get("line_end", 1),
+                    chunk.get("char_start", 0),
+                    chunk.get("char_end", 0),
+                    chunk.get("parent_id", ""),
+                    chunk.get("parent_text", chunk.get("chunk_text", ""))
                 ))
 
             cursor.executemany("""
                 INSERT INTO document_chunks (
                     chunk_id, user_id, doc_id, doc_title, doc_format,
-                    page_num, chunk_index, chunk_text, embedding, content_hash
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    page_num, chunk_index, chunk_text, embedding, content_hash,
+                    paragraph_num, section_heading, sheet_name,
+                    line_start, line_end, char_start, char_end,
+                    parent_id, parent_text
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, rows_to_insert)
 
             # Record in registry
@@ -170,14 +200,16 @@ class VectorStore:
             if filter_doc_ids:
                 placeholders = ",".join("?" for _ in filter_doc_ids)
                 query = f"""
-                    SELECT chunk_id, doc_id, doc_title, doc_format, page_num, chunk_index, chunk_text, embedding
+                    SELECT chunk_id, doc_id, doc_title, doc_format, page_num, chunk_index, chunk_text, embedding,
+                           paragraph_num, section_heading, sheet_name, line_start, line_end, char_start, char_end, parent_id, parent_text
                     FROM document_chunks
                     WHERE user_id = ? AND doc_id IN ({placeholders})
                 """
                 cursor.execute(query, [user_id] + filter_doc_ids)
             else:
                 query = """
-                    SELECT chunk_id, doc_id, doc_title, doc_format, page_num, chunk_index, chunk_text, embedding
+                    SELECT chunk_id, doc_id, doc_title, doc_format, page_num, chunk_index, chunk_text, embedding,
+                           paragraph_num, section_heading, sheet_name, line_start, line_end, char_start, char_end, parent_id, parent_text
                     FROM document_chunks
                     WHERE user_id = ?
                 """
@@ -196,7 +228,10 @@ class VectorStore:
             chunk_metas = []
             vectors = []
             for row in rows:
-                chunk_id, doc_id, doc_title, doc_format, page_num, chunk_idx, chunk_text, blob = row
+                (
+                    chunk_id, doc_id, doc_title, doc_format, page_num, chunk_idx, chunk_text, blob,
+                    paragraph_num, section_heading, sheet_name, line_start, line_end, char_start, char_end, parent_id, parent_text
+                ) = row
                 vec = np.frombuffer(blob, dtype=np.float32)
                 vectors.append(vec)
                 chunk_metas.append({
@@ -206,7 +241,16 @@ class VectorStore:
                     "format": doc_format,
                     "page": page_num,
                     "chunk_index": chunk_idx,
-                    "text": chunk_text
+                    "text": chunk_text,
+                    "paragraph_num": paragraph_num,
+                    "section_heading": section_heading,
+                    "sheet_name": sheet_name,
+                    "line_start": line_start,
+                    "line_end": line_end,
+                    "char_start": char_start,
+                    "char_end": char_end,
+                    "parent_id": parent_id,
+                    "parent_text": parent_text or chunk_text,
                 })
 
             mat = np.vstack(vectors)
@@ -217,19 +261,47 @@ class VectorStore:
             denoms[denoms < 1e-8] = 1e-8
             similarities = dot_products / denoms
 
-            # Hybrid Lexical BM25 Boost (Keyword alignment)
+            # Hybrid Lexical BM25 + Exact Phrase + Query Expansion Boost
             if query_text:
-                q_clean = query_text.lower().replace("_", " ").replace("-", " ")
+                q_clean = query_text.lower().replace("_", " ").replace("-", " ").strip()
                 q_tokens = set(re.findall(r'[a-zA-Z0-9]{2,}', q_clean))
-                stop_words = {"what", "when", "where", "which", "about", "show", "tell", "does", "have", "this", "that", "file", "document", "who", "how", "with", "are", "the", "find", "search", "give", "can", "for"}
+                stop_words = {"what", "when", "where", "which", "about", "show", "tell", "does", "have", "this", "that", "file", "document", "who", "how", "with", "are", "the", "find", "search", "give", "can", "for", "from", "into"}
                 key_q_tokens = [w for w in q_tokens if w not in stop_words]
+                # Simple morphological stem expansion
+                expanded_tokens = set(key_q_tokens)
+                for w in key_q_tokens:
+                    if len(w) > 5 and w.endswith(("ing", "ies", "ied")):
+                        expanded_tokens.add(w[:-3])
+                    elif len(w) > 4 and w.endswith(("ed", "es", "ly")):
+                        expanded_tokens.add(w[:-2])
+                    elif len(w) > 4 and w.endswith("s"):
+                        expanded_tokens.add(w[:-1])
+
+                # Identify exact alphanumeric/numeric tokens (IDs, dates, amounts, percentages)
+                exact_id_tokens = [w for w in key_q_tokens if any(ch.isdigit() for ch in w) or len(w) >= 7]
+                # Build 2-word and 3-word n-grams from key tokens for phrase matching
+                ngrams = []
+                for n in (3, 2):
+                    for i in range(len(key_q_tokens) - n + 1):
+                        ngrams.append(" ".join(key_q_tokens[i:i + n]))
 
                 for idx, meta in enumerate(chunk_metas):
+                    lower_text = meta["text"].lower()
                     title_tokens = set(re.findall(r'[a-zA-Z0-9]{2,}', meta["title"].lower().replace("_", " ")))
-                    text_tokens = set(re.findall(r'[a-zA-Z0-9]{2,}', meta["text"].lower().replace("_", " ")))
-                    title_overlap = sum(1 for t in key_q_tokens if t in title_tokens)
-                    content_overlap = sum(1 for t in key_q_tokens if t in text_tokens)
-                    similarities[idx] += (title_overlap * 0.15) + (content_overlap * 0.08)
+                    heading_tokens = set(re.findall(r'[a-zA-Z0-9]{2,}', meta.get("section_heading", "").lower()))
+                    text_tokens = set(re.findall(r'[a-zA-Z0-9]{2,}', lower_text))
+                    title_overlap = sum(1 for t in expanded_tokens if t in title_tokens)
+                    heading_overlap = sum(1 for t in expanded_tokens if t in heading_tokens)
+                    content_overlap = sum(1 for t in expanded_tokens if t in text_tokens)
+                    id_boost = sum(0.45 for t in exact_id_tokens if t in lower_text)
+                    ngram_boost = 0.25 if any(ng in lower_text for ng in ngrams) else 0.0
+                    phrase_boost = 0.25 if (len(q_clean) >= 6 and q_clean in lower_text) else 0.0
+                    lexical_boost = (title_overlap * 0.15) + (heading_overlap * 0.12) + (content_overlap * 0.08) + id_boost + ngram_boost + phrase_boost
+                    # Prevent unrelated documents with 0 keyword hits and weak cosine similarity from mismatching
+                    if lexical_boost == 0.0 and similarities[idx] < 0.22:
+                        similarities[idx] = 0.0
+                    else:
+                        similarities[idx] += lexical_boost
 
             # Filter and rank
             ranked_indices = np.argsort(similarities)[::-1]
@@ -238,6 +310,8 @@ class VectorStore:
             for idx in ranked_indices:
                 score = float(similarities[idx])
                 if score < min_similarity:
+                    break
+                if results and results[0]["similarity"] >= 0.40 and score < max(0.35, results[0]["similarity"] * 0.55):
                     break
                 meta = chunk_metas[idx].copy()
                 meta["similarity"] = round(score, 4)

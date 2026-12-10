@@ -304,6 +304,13 @@ class SLMEngine:
                     "title": c.get("title", "Document"),
                     "format": c.get("format", "PDF"),
                     "page": c.get("page", 1),
+                    "paragraph_num": c.get("paragraph_num", 1),
+                    "section_heading": c.get("section_heading", ""),
+                    "sheet_name": c.get("sheet_name", ""),
+                    "line_start": c.get("line_start", 1),
+                    "line_end": c.get("line_end", 1),
+                    "char_start": c.get("char_start", 0),
+                    "char_end": c.get("char_end", 0),
                     "similarity": c.get("similarity", 0.0),
                     "snippet": snippet_preview
                 })

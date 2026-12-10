@@ -531,6 +531,13 @@ try {
                                     "format" => $ud["format"],
 
                                     "size" => $ud["file_size"],
+                                    "page" => (int) ($s["page"] ?? 1),
+                                    "paragraph_num" => (int) ($s["paragraph_num"] ?? 1),
+                                    "line_start" => (int) ($s["line_start"] ?? 1),
+                                    "line_end" => (int) ($s["line_end"] ?? 1),
+                                    "section_heading" => $s["section_heading"] ?? "",
+                                    "sheet_name" => $s["sheet_name"] ?? "",
+                                    "snippet" => $s["snippet"] ?? "",
 
                                     "dateText" => date("M j, Y", strtotime($ud["last_accessed"] ?? $ud["created_at"])),
 
@@ -567,6 +574,70 @@ try {
         }
 
 
+
+        // PHP Full-Content Fallback Search if Python RAG is offline or returned 0 matches
+        if (empty($matchedFiles) && !empty($searchKeyword)) {
+            $baseUrl = getBaseUrl();
+            $cleanKw = strtolower(trim($searchKeyword));
+            $kwTokens = array_values(array_filter(preg_split('/[^a-z0-9]+/i', $cleanKw), function ($w) {
+                return strlen($w) >= 2 && !in_array($w, ['the', 'and', 'for', 'with', 'from', 'that', 'this', 'file', 'document', 'find', 'show']);
+            }));
+
+            foreach ($userDocs as $ud) {
+                if (!empty($formatFilter) && !str_contains(strtoupper($ud["format"]), strtoupper($formatFilter))) {
+                    continue;
+                }
+                $haystack = ($ud["title"] ?? "") . "\n" . ($ud["content_text"] ?? "");
+                $lowerHaystack = strtolower($haystack);
+
+                $phraseHit = str_contains($lowerHaystack, $cleanKw);
+                $allTokensHit = !empty($kwTokens) && count(array_filter($kwTokens, fn($t) => str_contains($lowerHaystack, $t))) === count($kwTokens);
+
+                if ($phraseHit || $allTokensHit) {
+                    $contentText = $ud["content_text"] ?? "";
+                    $pos = stripos($contentText, $cleanKw);
+                    if ($pos === false && !empty($kwTokens)) {
+                        $pos = stripos($contentText, $kwTokens[0]);
+                    }
+                    $snippet = "";
+                    $pageNum = 1;
+                    $paraNum = 1;
+                    $lineStart = 1;
+                    $lineEnd = 1;
+                    if ($pos !== false && $contentText !== "") {
+                        $before = substr($contentText, 0, $pos);
+                        $lineStart = substr_count($before, "\n") + 1;
+                        $paraNum = substr_count($before, "\n\n") + 1;
+                        if (preg_match_all('/(?:Page|Slide)\s+(\d+)\s*:/i', $before, $m) && !empty($m[1])) {
+                            $pageNum = (int) end($m[1]);
+                        }
+                        $start = max(0, $pos - 80);
+                        $snippet = trim(substr($contentText, $start, 260));
+                        $lineEnd = $lineStart + substr_count($snippet, "\n");
+                    }
+
+                    $matchedFiles[] = [
+                        "id" => (int) $ud["id"],
+                        "title" => $ud["title"],
+                        "format" => $ud["format"],
+                        "size" => $ud["file_size"],
+                        "page" => $pageNum,
+                        "paragraph_num" => $paraNum,
+                        "line_start" => $lineStart,
+                        "line_end" => max($lineStart, $lineEnd),
+                        "section_heading" => "",
+                        "sheet_name" => "",
+                        "snippet" => $snippet,
+                        "dateText" => date("M j, Y", strtotime($ud["last_accessed"] ?? $ud["created_at"])),
+                        "priority" => $ud["priority"],
+                        "file_url" => $baseUrl . "/uploads/" . ltrim($ud["file_path"], "/"),
+                        "file_path" => $ud["file_path"] ?? "",
+                        "source" => "IntelliSpace",
+                        "location" => $ud["location"] ?? "Internal Storage"
+                    ];
+                }
+            }
+        }
 
         $count = count($matchedFiles);
 
