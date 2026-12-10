@@ -281,7 +281,7 @@ class SLMEngine:
             body = " ".join(answer_parts)
 
             source_tag = f"*(Source: {best_match[2]}, Page {best_match[3]})*"
-            return f"Based on your documents:\n\n\"{body}\"\n\n{source_tag}"
+            return f"\"{body}\"\n\n{source_tag}"
 
         # If no sentences in the retrieved chunks matched the user's specific key terms:
         # Prevent hallucination!

@@ -639,6 +639,38 @@ try {
             }
         }
 
+        // Ensure every matched file has verified line_start, line_end, and paragraph_num from content_text
+        if (!empty($matchedFiles)) {
+            $docTextMap = [];
+            foreach ($userDocs as $ud) {
+                $docTextMap[(int) $ud["id"]] = $ud["content_text"] ?? "";
+            }
+            foreach ($matchedFiles as &$mf) {
+                $cText = $docTextMap[(int) ($mf["id"] ?? 0)] ?? "";
+                if ($cText !== "" && (empty($mf["line_start"]) || (int)$mf["line_start"] <= 1)) {
+                    $needle = trim((string)($mf["snippet"] ?? ""));
+                    if (strlen($needle) > 40) {
+                        $needle = substr($needle, 0, 40);
+                    }
+                    $pos = $needle !== "" ? stripos($cText, $needle) : false;
+                    if ($pos === false && !empty($searchKeyword)) {
+                        $pos = stripos($cText, trim($searchKeyword));
+                    }
+                    if ($pos !== false) {
+                        $before = substr($cText, 0, $pos);
+                        $lStart = substr_count($before, "\n") + 1;
+                        $pNum = substr_count($before, "\n\n") + 1;
+                        $snip = (string)($mf["snippet"] ?? "");
+                        $lEnd = $lStart + max(1, substr_count($snip, "\n"));
+                        $mf["line_start"] = $lStart;
+                        $mf["line_end"] = $lEnd;
+                        $mf["paragraph_num"] = $pNum;
+                    }
+                }
+            }
+            unset($mf);
+        }
+
         $count = count($matchedFiles);
 
         $filesResult = $matchedFiles;
