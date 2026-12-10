@@ -294,7 +294,7 @@ class SLMEngine:
         sources = []
         seen = set()
         for c in context_chunks:
-            key = (c.get("doc_id"), c.get("page", 1))
+            key = c.get("doc_id")
             if key not in seen:
                 seen.add(key)
                 snippet = c.get("text", "")
