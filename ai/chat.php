@@ -3,8 +3,8 @@
 
 
 require_once __DIR__ . "/../config/auth_helper.php";
-
 require_once __DIR__ . "/../config/ai_helper.php";
+require_once __DIR__ . "/../config/text_extractor.php";
 
 
 
@@ -930,9 +930,29 @@ try {
 
 
     if (!empty($userDocs)) {
-
+        // Auto-extract any document whose content_text is empty but physical file exists on disk
+        foreach ($userDocs as $idx => $ud) {
+            if (empty(trim($ud["content_text"] ?? "")) && !empty($ud["file_path"])) {
+                $fullPath = __DIR__ . "/../" . ltrim($ud["file_path"], "/");
+                if (file_exists($fullPath)) {
+                    $extRes = extractDocumentText($fullPath, $ud["format"] ?? pathinfo($fullPath, PATHINFO_EXTENSION));
+                    if (!empty($extRes["success"]) && !empty(trim($extRes["text"] ?? ""))) {
+                        $extractedText = $extRes["text"];
+                        $extractedPages = max(1, (int) ($extRes["page_count"] ?? 1));
+                        $userDocs[$idx]["content_text"] = $extractedText;
+                        $userDocs[$idx]["total_pages"] = $extractedPages;
+                        $updDoc = $conn->prepare("UPDATE documents SET content_text = ?, total_pages = ? WHERE id = ? AND user_id = ?");
+                        if ($updDoc) {
+                            $docIdVal = (int) $ud["id"];
+                            $updDoc->bind_param("siii", $extractedText, $extractedPages, $docIdVal, $userId);
+                            $updDoc->execute();
+                            $updDoc->close();
+                        }
+                    }
+                }
+            }
+        }
         aiSyncUserDocuments($userId, $userDocs);
-
     }
 
 

@@ -221,17 +221,23 @@ if ($checkExisting) {
 
         // If newly uploaded physical file is provided, update path; otherwise keep existing
         $finalPath = $savedRelativePath ?: $existingRow["file_path"];
-        $updateStmt = $conn->prepare("UPDATE documents SET file_path = ?, file_size = ?, category = ?, location = ?, priority = COALESCE(?, priority), last_accessed = CURRENT_TIMESTAMP WHERE id = ?");
+        $effectiveContent = ($contentText !== "") ? $contentText : ($existingRow["content_text"] ?? "");
+        $effectivePages = ($contentText !== "") ? $totalPages : max(1, (int)($existingRow["total_pages"] ?? $totalPages));
+        $updateStmt = $conn->prepare("UPDATE documents SET file_path = ?, file_size = ?, category = ?, location = ?, priority = COALESCE(?, priority), total_pages = ?, content_text = ?, last_accessed = CURRENT_TIMESTAMP WHERE id = ?");
         if ($updateStmt) {
-            $updateStmt->bind_param("sssssi", $finalPath, $fileSize, $category, $location, $priority, $existingId);
+            $updateStmt->bind_param("sssssisi", $finalPath, $fileSize, $category, $location, $priority, $effectivePages, $effectiveContent, $existingId);
             $updateStmt->execute();
             $updateStmt->close();
+        }
+
+        // Ensure vector index is up-to-date for existing/re-uploaded document
+        if (!empty($effectiveContent)) {
+            aiIndexDocument($userId, $existingId, $title, $format, $effectiveContent, $effectivePages);
         }
 
         // Auto-generate or retrieve Insight for existing document
         $existingInsight = getDocumentInsight($conn, $existingId);
         if (!$existingInsight || empty($existingInsight["overview"]) || $existingInsight["status"] !== "READY") {
-            $effectiveContent = $contentText ?: ($existingRow["content_text"] ?? "");
             $generatedInsight = aiGenerateDocumentInsight($title, $format, $effectiveContent);
             saveDocumentInsight($conn, $existingId, $generatedInsight);
             $existingInsight = getDocumentInsight($conn, $existingId) ?: $generatedInsight;
