@@ -470,7 +470,7 @@ try {
 
         if (empty($matchedFiles) && $searchAction !== "FILTER") {
 
-            $docStmt = $conn->prepare("SELECT id, title, format, file_size, file_path, category, priority, total_pages, content_text FROM documents WHERE user_id = ? AND content_text IS NOT NULL AND content_text != ''");
+            $docStmt = $conn->prepare("SELECT id, title, format, file_size, file_path, category, priority, total_pages, content_text, last_accessed, created_at FROM documents WHERE user_id = ?");
 
             $docStmt->bind_param("i", $userId);
 
@@ -481,9 +481,28 @@ try {
             $userDocs = [];
 
             while ($row = $dRes->fetch_assoc()) {
-
-                $userDocs[] = $row;
-
+                if (empty(trim($row["content_text"] ?? "")) && !empty($row["file_path"])) {
+                    $fullPath = __DIR__ . "/../" . ltrim($row["file_path"], "/");
+                    if (file_exists($fullPath)) {
+                        $extRes = extractDocumentText($fullPath, $row["format"] ?? pathinfo($fullPath, PATHINFO_EXTENSION));
+                        if (!empty($extRes["success"]) && !empty(trim($extRes["text"] ?? ""))) {
+                            $extractedText = $extRes["text"];
+                            $extractedPages = max(1, (int) ($extRes["page_count"] ?? 1));
+                            $row["content_text"] = $extractedText;
+                            $row["total_pages"] = $extractedPages;
+                            $updDoc = $conn->prepare("UPDATE documents SET content_text = ?, total_pages = ? WHERE id = ? AND user_id = ?");
+                            if ($updDoc) {
+                                $docIdVal = (int) $row["id"];
+                                $updDoc->bind_param("siii", $extractedText, $extractedPages, $docIdVal, $userId);
+                                $updDoc->execute();
+                                $updDoc->close();
+                            }
+                        }
+                    }
+                }
+                if (!empty(trim($row["content_text"] ?? ""))) {
+                    $userDocs[] = $row;
+                }
             }
 
             $docStmt->close();
