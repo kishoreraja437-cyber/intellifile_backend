@@ -288,19 +288,44 @@ class VectorStore:
                         ngrams.append(" ".join(key_q_tokens[i:i + n]))
 
                 num_key_tokens = max(1, len(set(key_q_tokens)))
+                compact_q = re.sub(r'[^a-z0-9]', '', q_clean)
                 for idx, meta in enumerate(chunk_metas):
                     lower_text = meta["text"].lower()
-                    title_tokens = set(re.findall(r'[a-zA-Z0-9]{2,}', meta["title"].lower().replace("_", " ")))
+                    lower_title = meta["title"].lower()
+                    title_tokens = set(re.findall(r'[a-zA-Z0-9]{2,}', lower_title.replace("_", " ")))
                     heading_tokens = set(re.findall(r'[a-zA-Z0-9]{2,}', meta.get("section_heading", "").lower()))
                     text_tokens = set(re.findall(r'[a-zA-Z0-9]{2,}', lower_text))
                     title_overlap = sum(1 for t in expanded_tokens if t in title_tokens)
                     heading_overlap = sum(1 for t in expanded_tokens if t in heading_tokens)
                     content_overlap = sum(1 for t in expanded_tokens if t in text_tokens)
-                    coverage_ratio = min(1.0, content_overlap / num_key_tokens)
-                    id_boost = sum(0.50 for t in exact_id_tokens if t in lower_text)
+                    partial_overlap = sum(
+                        1 for t in expanded_tokens
+                        if len(t) >= 4 and t not in text_tokens and t not in title_tokens
+                        and (any(t in tok for tok in text_tokens) or any(t in tok for tok in title_tokens))
+                    )
+                    compact_match_boost = 0.0
+                    if len(compact_q) >= 5 and any(ch.isdigit() for ch in compact_q):
+                        compact_text = re.sub(r'[^a-z0-9]', '', lower_text)
+                        if compact_q in compact_text:
+                            compact_match_boost = 0.70
+                    matched_count = min(num_key_tokens, content_overlap + title_overlap + partial_overlap)
+                    coverage_ratio = matched_count / num_key_tokens
+                    id_boost = sum(0.50 for t in exact_id_tokens if t in lower_text or t in lower_title)
                     ngram_boost = 0.40 if any(ng in lower_text for ng in ngrams) else 0.0
-                    phrase_boost = 0.60 if (len(q_clean) >= 4 and q_clean in lower_text) else 0.0
-                    lexical_boost = (title_overlap * 0.15) + (heading_overlap * 0.12) + (content_overlap * 0.08) + (coverage_ratio * 0.20) + id_boost + ngram_boost + phrase_boost
+                    phrase_boost = 0.60 if (len(q_clean) >= 3 and q_clean in lower_text) else 0.0
+                    title_phrase_boost = 0.45 if (len(q_clean) >= 3 and q_clean in lower_title.replace("_", " ")) else 0.0
+                    lexical_boost = (
+                        (title_overlap * 0.15)
+                        + (heading_overlap * 0.12)
+                        + (content_overlap * 0.10)
+                        + (partial_overlap * 0.18)
+                        + (coverage_ratio * 0.25)
+                        + id_boost
+                        + ngram_boost
+                        + phrase_boost
+                        + title_phrase_boost
+                        + compact_match_boost
+                    )
                     # Prevent unrelated documents with 0 keyword hits and weak cosine similarity from mismatching
                     if lexical_boost == 0.0 and similarities[idx] < 0.30:
                         similarities[idx] = 0.0

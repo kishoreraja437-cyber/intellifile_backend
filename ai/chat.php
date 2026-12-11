@@ -1,4 +1,5 @@
 <?php
+@ini_set('display_errors', '0');
 
 
 
@@ -661,8 +662,23 @@ try {
         // Ensure every matched file has verified line_start, line_end, and paragraph_num from content_text
         if (!empty($matchedFiles)) {
             $docTextMap = [];
-            foreach ($userDocs as $ud) {
-                $docTextMap[(int) $ud["id"]] = $ud["content_text"] ?? "";
+            if (!empty($userDocs) && is_array($userDocs)) {
+                foreach ($userDocs as $ud) {
+                    $docTextMap[(int) $ud["id"]] = $ud["content_text"] ?? "";
+                }
+            } else {
+                $matchedIds = array_values(array_unique(array_filter(array_map(function ($f) {
+                    return (int) ($f["id"] ?? 0);
+                }, $matchedFiles))));
+                if (!empty($matchedIds)) {
+                    $idList = implode(",", $matchedIds);
+                    $txtRes = $conn->query("SELECT id, content_text FROM documents WHERE user_id = " . (int)$userId . " AND id IN ($idList)");
+                    if ($txtRes) {
+                        while ($tr = $txtRes->fetch_assoc()) {
+                            $docTextMap[(int) $tr["id"]] = $tr["content_text"] ?? "";
+                        }
+                    }
+                }
             }
             foreach ($matchedFiles as &$mf) {
                 $cText = $docTextMap[(int) ($mf["id"] ?? 0)] ?? "";
@@ -684,6 +700,13 @@ try {
                         $mf["line_start"] = $lStart;
                         $mf["line_end"] = $lEnd;
                         $mf["paragraph_num"] = $pNum;
+                        if (empty($mf["page"])) {
+                            if (preg_match_all('/---\s*Page\s*(\d+)\s*---/i', $before, $pageMatches) && !empty($pageMatches[1])) {
+                                $mf["page"] = (int) end($pageMatches[1]);
+                            } else {
+                                $mf["page"] = 1;
+                            }
+                        }
                     }
                 }
             }
