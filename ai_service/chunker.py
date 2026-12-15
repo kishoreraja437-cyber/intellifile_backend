@@ -52,7 +52,8 @@ class DocumentChunker:
         if not cleaned:
             return []
 
-        has_page_markers = bool(re.search(r'(?:Page|Slide)\s+(\d+)\s*:', cleaned, re.IGNORECASE))
+        page_marker_re = re.compile(r'(?:---\s*Page\s*(\d+)\s*---|(?:Page|Slide)\s+(\d+)\s*:)', re.IGNORECASE)
+        has_page_markers = bool(page_marker_re.search(cleaned))
         paragraphs = [p.strip() for p in cleaned.split("\n\n") if p.strip()]
         if not paragraphs:
             paragraphs = [cleaned]
@@ -67,7 +68,8 @@ class DocumentChunker:
         current_char_start = 0
 
         running_char_idx = 0
-        running_line_num = 1
+        page_line_num = 1
+        page_para_num = 0
         total_len = len(cleaned)
 
         def flush_chunk(end_char: int, end_line: int, para_num: int):
@@ -101,13 +103,25 @@ class DocumentChunker:
             current_chunk = ""
 
         for idx, para in enumerate(paragraphs, start=1):
-            page_match = re.search(r'(?:Page|Slide)\s+(\d+)\s*:', para, re.IGNORECASE)
+            page_match = page_marker_re.match(para)
             if page_match:
+                if current_chunk.strip():
+                    flush_chunk(running_char_idx, max(current_line_start, page_line_num - 1), current_para_num)
                 try:
-                    current_page = int(page_match.group(1))
+                    new_page = int(page_match.group(1) or page_match.group(2))
+                    current_page = new_page
+                    page_line_num = 1
+                    page_para_num = 0
                 except Exception:
                     pass
+                # Strip marker line itself so line 1 starts on the actual page content
+                para_body = para[page_match.end():].lstrip("\n ").strip()
+                if not para_body:
+                    running_char_idx += len(para) + 2
+                    continue
+                para = para_body
 
+            page_para_num += 1
             sheet_match = re.search(r'Sheet\s+([^\n:]+)\s*:', para, re.IGNORECASE)
             if sheet_match:
                 current_sheet = sheet_match.group(1).strip()
@@ -118,31 +132,34 @@ class DocumentChunker:
 
             para_lines = para.count("\n") + 1
             sentences = self.split_into_sentences(para) or [para]
+            sent_line_cursor = page_line_num
 
             for s in sentences:
+                s_lines = s.count("\n") + 1
                 if not current_chunk:
                     current_chunk = s
-                    current_para_num = idx
-                    current_line_start = running_line_num
+                    current_para_num = page_para_num
+                    current_line_start = sent_line_cursor
                     current_char_start = running_char_idx
                 elif len(current_chunk) + len(s) + 1 <= self.chunk_size:
                     current_chunk += " " + s
                 else:
-                    flush_chunk(running_char_idx, running_line_num + para_lines - 1, current_para_num)
+                    flush_chunk(running_char_idx, max(current_line_start, sent_line_cursor - 1), current_para_num)
                     overlap_tail = ""
                     if self.overlap > 0 and chunks:
                         prev_words = chunks[-1]["chunk_text"].split()
                         overlap_tail = " ".join(prev_words[-8:])
                     current_chunk = f"{overlap_tail} {s}".strip() if overlap_tail else s
-                    current_para_num = idx
-                    current_line_start = running_line_num
+                    current_para_num = page_para_num
+                    current_line_start = sent_line_cursor
                     current_char_start = running_char_idx
+                sent_line_cursor += max(0, s_lines - 1)
 
             running_char_idx += len(para) + 2
-            running_line_num += para_lines + 1
+            page_line_num += para_lines + 1
 
         if current_chunk.strip():
-            flush_chunk(total_len, running_line_num, current_para_num)
+            flush_chunk(total_len, max(current_line_start, page_line_num - 1), current_para_num)
 
         # Populate parent_text by combining sibling chunks in the same parent section (capped for prompt budget)
         parent_groups: Dict[str, List[str]] = {}

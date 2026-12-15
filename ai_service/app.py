@@ -261,6 +261,44 @@ def run_extract_pdf(file_path: str) -> dict:
         return {"success": False, "error": "File size exceeds 30MB limit.", "text": "", "page_count": 0}
 
     try:
+        # Primary extractor: PyMuPDF (fitz) — accurate page/paragraph/line boundaries & handles non-standard font widths
+        try:
+            import fitz
+            doc = fitz.open(file_path)
+            if doc.is_encrypted:
+                if not doc.authenticate(""):
+                    page_cnt = len(doc)
+                    doc.close()
+                    return {
+                        "success": False,
+                        "error": "Encrypted PDF (Password Protected).",
+                        "is_encrypted": True,
+                        "page_count": page_cnt,
+                        "text": ""
+                    }
+            page_count = len(doc)
+            pages_text = []
+            for i, page in enumerate(doc):
+                txt = (page.get_text("text") or "").strip()
+                if txt:
+                    pages_text.append(f"--- Page {i + 1} ---\n{txt}")
+            doc.close()
+            full_text = "\n\n".join(pages_text).strip()
+            is_scanned = (page_count > 0 and len(full_text) == 0)
+            safe_text = full_text[:100000]
+            return {
+                "success": True,
+                "text": safe_text,
+                "page_count": page_count,
+                "char_count": len(safe_text),
+                "is_encrypted": False,
+                "is_scanned": is_scanned,
+                "warning": "Scanned document without text layer. OCR required." if is_scanned else None
+            }
+        except Exception:
+            pass
+
+        # Fallback extractor: pypdf
         from pypdf import PdfReader
         reader = PdfReader(file_path)
         
@@ -290,7 +328,7 @@ def run_extract_pdf(file_path: str) -> dict:
         for i, page in enumerate(reader.pages):
             txt = page.extract_text() or ""
             if txt.strip():
-                pages_text.append(txt.strip())
+                pages_text.append(f"--- Page {i + 1} ---\n{txt.strip()}")
 
         full_text = "\n\n".join(pages_text).strip()
         is_scanned = (page_count > 0 and len(full_text) == 0)

@@ -693,19 +693,24 @@ try {
                     }
                     if ($pos !== false) {
                         $before = substr($cText, 0, $pos);
-                        $lStart = substr_count($before, "\n") + 1;
-                        $pNum = substr_count($before, "\n\n") + 1;
+                        $resolvedPage = 1;
+                        $pageSlice = $before;
+                        if (preg_match_all('/(?:---\s*Page\s*(\d+)\s*---|(?:Page|Slide)\s+(\d+)\s*:)/i', $before, $pageMatches, PREG_OFFSET_CAPTURE) && !empty($pageMatches[0])) {
+                            $lastIdx = count($pageMatches[0]) - 1;
+                            $markerText = $pageMatches[0][$lastIdx][0];
+                            $markerOffset = $pageMatches[0][$lastIdx][1];
+                            $resolvedPage = (int) (!empty($pageMatches[1][$lastIdx][0]) ? $pageMatches[1][$lastIdx][0] : $pageMatches[2][$lastIdx][0]);
+                            $pageSlice = ltrim(substr($before, $markerOffset + strlen($markerText)), "\r\n ");
+                        }
+                        $lStart = substr_count($pageSlice, "\n") + 1;
+                        $pNum = substr_count($pageSlice, "\n\n") + 1;
                         $snip = (string)($mf["snippet"] ?? "");
-                        $lEnd = $lStart + max(1, substr_count($snip, "\n"));
+                        $lEnd = $lStart + max(0, substr_count($snip, "\n"));
                         $mf["line_start"] = $lStart;
                         $mf["line_end"] = $lEnd;
                         $mf["paragraph_num"] = $pNum;
                         if (empty($mf["page"])) {
-                            if (preg_match_all('/---\s*Page\s*(\d+)\s*---/i', $before, $pageMatches) && !empty($pageMatches[1])) {
-                                $mf["page"] = (int) end($pageMatches[1]);
-                            } else {
-                                $mf["page"] = 1;
-                            }
+                            $mf["page"] = $resolvedPage;
                         }
                     }
                 }
