@@ -487,6 +487,7 @@ class AIRequestHandler(BaseHTTPRequestHandler):
 def start_server(port: int = 5000):
     # Warm up categorizer
     get_categorizer()
+    ThreadedHTTPServer.request_queue_size = 64
     server = ThreadedHTTPServer(("127.0.0.1", port), AIRequestHandler)
     print(f"[AI SERVICE] IntelliFile Local AI Microservice is LIVE on http://127.0.0.1:{port}")
     sys.stdout.flush()
