@@ -30,10 +30,10 @@ if ($userId <= 0 && $email === "") {
 }
 
 if ($userId <= 0 && $email === "") {
-    http_response_code(400);
+    http_response_code(401);
     echo json_encode([
         "success" => false,
-        "message" => "Please provide user_id or email."
+        "message" => "Unauthorized. Please provide a valid Bearer token, user_id, or email."
     ]);
     exit;
 }

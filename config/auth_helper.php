@@ -139,7 +139,7 @@ function getAuthenticatedUserId(mysqli $conn): ?int {
                         $requestedId = intval($xUserId);
                     } else {
                         $input = getJsonInput();
-                        $requestedId = intval($input["user_id"] ?? $input["id"] ?? $_GET["user_id"] ?? $_GET["id"] ?? 0);
+                        $requestedId = intval($input["user_id"] ?? $_GET["user_id"] ?? $_POST["user_id"] ?? 0);
                     }
 
                     if ($requestedId > 0 && $requestedId !== $authenticatedId) {

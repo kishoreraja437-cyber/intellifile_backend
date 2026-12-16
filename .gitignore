@@ -1,1 +1,36 @@
+# Uploaded user files
 /uploads/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+config/local.php
+*.pem
+*.key
+
+# Node / testing dependencies & generated artifacts
+testing/node_modules/
+testing/reports/
+testing/.env
+
+# Python AI microservice caches & local vector DB
+ai_service/__pycache__/
+ai_service/*.pyc
+ai_service/storage/*.db
+ai_service/storage/*.db-shm
+ai_service/storage/*.db-wal
+.venv/
+venv/
+
+# Logs & temp files
+*.log
+*.tmp
+*.bak
+~$*.xlsx
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
