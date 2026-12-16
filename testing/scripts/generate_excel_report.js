@@ -10,6 +10,8 @@ async function generate() {
     throw new Error('report.json not found. Run npm test first.');
   }
 
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+
   const report = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
   const wb = new ExcelJS.Workbook();
 

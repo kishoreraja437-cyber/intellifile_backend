@@ -41,7 +41,9 @@ jobs:
 
       - name: Generate Excel QA Report
         if: always()
-        run: npm run report:excel
+        run: |
+          mkdir -p reports/excel reports/html reports/screenshots
+          npm run report:excel
 
       - name: Upload Excel, HTML, JSON & Screenshot Artifacts
         if: always()
