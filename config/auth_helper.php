@@ -3,9 +3,7 @@
 // Start session if not already active
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
-}
-
-require_once __DIR__ . "/db.php";
+}require_once __DIR__ . "/db.php";
 
 /**
  * Returns dynamic base URL for this server (handles devtunnels, public proxies, localhost)
